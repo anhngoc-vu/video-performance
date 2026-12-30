@@ -7,6 +7,7 @@ import io
 import re
 import sys
 import unicodedata
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -231,7 +232,7 @@ def export_excel(rows, summary):
     if failed:
         _sheet(wb.create_sheet("Lỗi"), [("Nền tảng", "platform"), ("KOL/Kênh", "name"),
                                         ("Link", "url"), ("Lý do", "error")], failed)
-    path = OUT_DIR / f"booking-report-{datetime.now():%Y%m%d-%H%M%S}.xlsx"
+    path = OUT_DIR / f"booking-report-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}.xlsx"
     wb.save(path)
     return path
 

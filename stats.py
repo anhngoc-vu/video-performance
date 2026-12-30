@@ -1,9 +1,8 @@
 """Lấy số liệu công khai của video YouTube / TikTok / Facebook."""
-import base64
 import html
 import re
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import yt_dlp
 from curl_cffi import requests
@@ -31,9 +30,16 @@ class _Quiet:
 
 def _ytdlp(url):
     opts = {"quiet": True, "skip_download": True, "noplaylist": True,
-            "ignore_no_formats_error": True, "socket_timeout": 30, "logger": _Quiet()}
+            "ignore_no_formats_error": True, "socket_timeout": 30, "logger": _Quiet(),
+            # Không cho extractor chung: link lạ không được dẫn máy chủ đi nơi khác.
+            "allowed_extractors": ["youtube", "tiktok", r"vm\.tiktok"]}
     with yt_dlp.YoutubeDL(opts) as ydl:
         d = ydl.extract_info(url, download=False, process=False)
+        # Link rút gọn (vt.tiktok.com) trả về địa chỉ thật, đọc tiếp địa chỉ đó.
+        for _ in range(3):
+            if d.get("_type") not in ("url", "url_transparent"):
+                break
+            d = ydl.extract_info(d["url"], download=False, process=False)
     if d.get("_type") in ("playlist", "multi_video"):
         raise ValueError("Link là kênh/playlist, cần link của từng video")
     date = d.get("upload_date")
@@ -152,12 +158,17 @@ def parse_facebook(page, final_url):
 
 
 def _facebook(url):
-    r = requests.get(url, impersonate="chrome", timeout=40,
-                     headers={"Accept-Language": "en-US,en;q=0.9"})
-    if platform_of(r.url) != "Facebook":
-        raise ValueError("Link chuyển hướng ra ngoài Facebook")
-    r.raise_for_status()
-    return parse_facebook(r.text, r.url)
+    # Tự đi theo từng bước chuyển hướng để không bao giờ gọi ra ngoài Facebook.
+    for _ in range(6):
+        if platform_of(url) != "Facebook" or urlparse(url).scheme not in ("http", "https"):
+            raise ValueError("Link chuyển hướng ra ngoài Facebook")
+        r = requests.get(url, impersonate="chrome", timeout=40, allow_redirects=False,
+                         headers={"Accept-Language": "en-US,en;q=0.9"})
+        if r.status_code not in (301, 302, 303, 307, 308):
+            r.raise_for_status()
+            return parse_facebook(r.text, url)
+        url = urljoin(url, r.headers["location"])
+    raise ValueError("Link chuyển hướng quá nhiều lần")
 
 
 def fetch(url):

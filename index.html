@@ -33,16 +33,11 @@
   th.l, td.l { text-align:left; }
   td.title { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
   a { color:var(--accent); }
-  input[type=password] { margin-left:8px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
 </style>
 </head>
 <body>
 <main>
   <h1>Báo cáo video booking</h1>
-
-  <div class="card" id="login" hidden>
-    <label>Mật khẩu <input type="password" id="password" autocomplete="current-password"></label>
-  </div>
 
   <div class="card">
     <textarea id="text" placeholder="Dán link vào đây, mỗi dòng một link.&#10;&#10;Hoặc copy nguyên bảng từ Excel / Google Sheets, có dòng tiêu đề:&#10;KOL | Link | Chi phí"></textarea>
@@ -70,19 +65,9 @@ const $ = id => document.getElementById(id);
 // Mở từ GitHub Pages thì dữ liệu lấy qua máy chủ riêng; còn lại dùng cùng địa chỉ.
 const API = location.hostname.endsWith("github.io") ? "https://video-performance.rihouse.io.vn" : "";
 
-function api(path, options = {}) {
-  const password = $("password").value;
-  if (password) {
-    // Header chỉ nhận latin-1: gửi các byte UTF-8 của mật khẩu.
-    const bytes = String.fromCharCode(...new TextEncoder().encode(password));
-    options.headers = {Authorization: "Bearer " + bytes};
-  }
-  return fetch(API + path, options);
-}
+const api = (path, options) => fetch(API + path, options);
 
-$("password").value = localStorage.getItem("password") || "";
-$("password").onchange = () => localStorage.setItem("password", $("password").value);
-api("/config").then(r => r.json()).then(c => $("login").hidden = !c.password)
+api("/health").then(r => { if (!r.ok) throw new Error(); })
   .catch(() => $("status").textContent = "Không kết nối được máy chủ lấy số liệu.");
 
 async function download(file) {
@@ -189,28 +174,55 @@ function render(job) {
         failed.map(r => ({...r, url_text: r.url})));
 }
 
+function busy(on) {
+  $("go").disabled = $("file").disabled = on;
+}
+
+async function follow(id) {
+  busy(true);
+  try {
+    for (;;) {
+      const poll = await api("/job?id=" + id);
+      const job = await poll.json();
+      if (!poll.ok || job.error) throw new Error(job.error);
+      if (job.file) {
+        sessionStorage.setItem("result", JSON.stringify(job));
+        sessionStorage.removeItem("job");
+        render(job);
+        $("status").textContent = "Xong.";
+        break;
+      }
+      $("status").textContent = `Đang lấy số liệu ${job.done}/${job.total}…`;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  } catch (e) {
+    sessionStorage.removeItem("job");
+    $("status").textContent = "Lỗi: " + e.message;
+  }
+  busy(false);
+}
+
 async function start(path, body) {
-  $("go").disabled = $("file").disabled = true;
+  busy(true);
   $("result").hidden = true;
+  sessionStorage.removeItem("result");
   $("status").textContent = "Đang đọc danh sách…";
   try {
     const res = await api(path, {method: "POST", body});
     const info = await res.json();
     if (!res.ok) throw new Error(info.error);
-    for (;;) {
-      await new Promise(r => setTimeout(r, 1000));
-      const poll = await api("/job?id=" + info.id);
-      const job = await poll.json();
-      if (!poll.ok) throw new Error(job.error);
-      if (job.error) throw new Error(job.error);
-      if (job.file) { render(job); $("status").textContent = "Xong."; break; }
-      $("status").textContent = `Đang lấy số liệu ${job.done}/${job.total}…`;
-    }
+    sessionStorage.setItem("job", info.id);
+    await follow(info.id);
   } catch (e) {
     $("status").textContent = "Lỗi: " + e.message;
+    busy(false);
   }
-  $("go").disabled = $("file").disabled = false;
 }
+
+$("text").value = sessionStorage.getItem("text") || "";
+$("text").oninput = () => sessionStorage.setItem("text", $("text").value);
+if (sessionStorage.getItem("job")) follow(sessionStorage.getItem("job"));
+else if (sessionStorage.getItem("result")) render(JSON.parse(sessionStorage.getItem("result")));
 
 $("go").onclick = () => $("text").value.trim() && start("/run-text", $("text").value);
 $("file").onchange = () => {

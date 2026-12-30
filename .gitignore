@@ -4,5 +4,4 @@ reports/
 .DS_Store
 *.xlsx
 *.csv
-MAT-KHAU.txt
 deploy.sh

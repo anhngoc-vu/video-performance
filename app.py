@@ -1,10 +1,9 @@
 """Web app đo video booking.
 
-Chạy trên máy: mở http://127.0.0.1:8799, không cần mật khẩu.
-Chạy trên máy chủ: đặt biến môi trường APP_PASSWORD, PUBLIC_HOST, ALLOWED_ORIGINS
+Chạy trên máy: mở http://127.0.0.1:8799
+Chạy trên máy chủ: đặt biến môi trường PUBLIC_HOST, ALLOWED_ORIGINS
 (và BIND=0.0.0.0 khi chạy trong container). Máy chủ cần có HTTPS đứng trước.
 """
-import hmac
 import json
 import os
 import tempfile
@@ -21,7 +20,6 @@ import report
 
 BIND = os.environ.get("BIND", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8799"))
-PASSWORD = os.environ.get("APP_PASSWORD", "")
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")
 ORIGIN = f"http://127.0.0.1:{PORT}"
 HOSTS = {f"127.0.0.1:{PORT}", PUBLIC_HOST} - {""}
@@ -34,7 +32,6 @@ MAX_LINKS = 200
 MAX_RUNNING = 3
 KEEP_SECONDS = 24 * 3600
 jobs = {}
-failures = {}  # IP -> [thời điểm nhập sai mật khẩu]
 
 
 def run(job, items):
@@ -54,7 +51,7 @@ def cleanup():
     for job_id, job in list(jobs.items()):
         if job["started"] < limit:
             jobs.pop(job_id, None)
-    if PASSWORD and report.OUT_DIR.is_dir():
+    if PUBLIC_HOST and report.OUT_DIR.is_dir():
         for f in report.OUT_DIR.glob("booking-report-*.xlsx"):
             if f.stat().st_mtime < limit:
                 f.unlink(missing_ok=True)
@@ -89,29 +86,10 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin is None or origin in ORIGINS
 
-    def signed_in(self):
-        """Kiểm tra mật khẩu; tự gửi lỗi nếu không đạt."""
-        if not PASSWORD:
-            return True
-        forwarded = self.headers.get("X-Forwarded-For", "")
-        ip = forwarded.split(",")[-1].strip() or self.client_address[0]
-        recent = [t for t in failures.get(ip, []) if t > time.time() - 600]
-        if len(recent) >= 10:
-            self.send(429, {"error": "Nhập sai quá nhiều lần, thử lại sau 10 phút"})
-            return False
-        given = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        # Trình duyệt chỉ gửi được ký tự latin-1 trong header nên so sánh theo byte.
-        if hmac.compare_digest(given.encode("latin-1"), PASSWORD.encode()):
-            return True
-        failures[ip] = recent + [time.time()]
-        self.send(401, {"error": "Sai mật khẩu"})
-        return False
-
     def do_OPTIONS(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         self.send(204, b"", headers=[("Access-Control-Allow-Methods", "GET, POST"),
-                                     ("Access-Control-Allow-Headers", "Authorization"),
                                      ("Access-Control-Max-Age", "86400")])
 
     def do_GET(self):
@@ -120,10 +98,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/":
             return self.send(200, (BASE / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if url.path == "/config":
-            return self.send(200, {"password": bool(PASSWORD)})
-        if not self.signed_in():
-            return
+        if url.path == "/health":
+            return self.send(200, {"ok": True})
         if url.path == "/job":
             job = jobs.get(parse_qs(url.query).get("id", [""])[0])
             return self.send(200, job) if job else self.send(404, {"error": "không tìm thấy"})
@@ -137,8 +113,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
-        if not self.signed_in():
-            return
         try:
             size = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -176,8 +150,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if BIND != "127.0.0.1" and not PASSWORD:
-        raise SystemExit("Mở ra ngoài máy thì bắt buộc đặt APP_PASSWORD.")
     try:
         server = ThreadingHTTPServer((BIND, PORT), Handler)
     except OSError:
@@ -193,7 +165,7 @@ def main():
         webbrowser.open(ORIGIN)
         return
     print(f"Tool đang chạy tại {ORIGIN} — đóng cửa sổ này để tắt.")
-    if not PASSWORD and "NO_BROWSER" not in os.environ:
+    if not PUBLIC_HOST and "NO_BROWSER" not in os.environ:
         threading.Timer(0.5, webbrowser.open, [ORIGIN]).start()
     server.serve_forever()
 

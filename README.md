@@ -2,9 +2,9 @@
 
 Dán list link video YouTube, TikTok, Facebook để lấy view, like, comment, share, so sánh theo nền tảng và xuất Excel.
 
-**Dùng ngay trên web:** https://anhngoc-vu.github.io/video-performance/ (cần mật khẩu, hỏi chủ repo).
+**Dùng ngay trên web:** https://anhngoc-vu.github.io/video-performance/ (không cần đăng nhập; mỗi tab trình duyệt chỉ thấy kết quả của mình).
 
-Phần dưới là cách tự chạy trên máy của bạn, không cần API key hay mật khẩu.
+Phần dưới là cách tự chạy trên máy của bạn, không cần API key.
 
 ## Cài đặt (làm một lần)
 
